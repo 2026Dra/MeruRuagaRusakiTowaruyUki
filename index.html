@@ -40,6 +40,22 @@
     white-space:nowrap;
   }
   #restart-hint { font-size:14px; opacity:.85; }
+
+  /* 加载遮罩 */
+  #loading-screen {
+    position:fixed; top:0; left:0; width:100vw; height:100vh;
+    background:#f7f7f7; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; z-index:9999;
+    font-family:'Courier New', Courier, monospace;
+  }
+  #loading-screen.hide { display:none; }
+  .loading-text { font-size:20px; font-weight:bold; margin-bottom:16px; }
+  .loading-bar {
+    width:320px; height:14px; border:2px solid #333; background:#fff; border-radius:4px; overflow:hidden;
+  }
+  #loading-bar-fill {
+    width:0%; height:100%; background:#ff8fb3; transition:width .1s linear;
+  }
 </style>
 </head>
 <body>
@@ -55,6 +71,11 @@
     <div class="hint-box" id="restart-hint">按空格键重新开始</div>
     <div class="hint-box" id="hint-right">按 ESC 退出游戏页面</div>
   </div>
+</div>
+
+<div id="loading-screen">
+  <div class="loading-text">加载资源中... <span id="loading-percent">0%</span></div>
+  <div class="loading-bar"><div id="loading-bar-fill"></div></div>
 </div>
 
 <script>
@@ -129,7 +150,6 @@ const CFG = {
   VOICE_COOLDOWN_FRAMES: 1500,
 };
 
-// 这里按压缩后的 .webp 写；如果你某张图实际是 .jpg/.png，只改对应那一行
 const ASSETS = {
   IMG_PLAYER_RUN: 'player_run.webp',
   IMG_PLAYER_JUMP: 'player_jump.webp',
@@ -192,11 +212,20 @@ const Loader = {
     return new Promise((resolve) => {
       if (this.totalAssets === 0) { resolve(); return; }
 
+      const updateProgress = () => {
+        const p = Math.min(100, Math.round((this.loadedCount / this.totalAssets) * 100));
+        const text = document.getElementById('loading-percent');
+        const fill = document.getElementById('loading-bar-fill');
+        if (text) text.innerText = p + '%';
+        if (fill) fill.style.width = p + '%';
+      };
+
       for (const key in ASSETS) {
         if (key.startsWith('IMG_')) {
           const img = new Image();
           const done = () => {
             this.loadedCount++;
+            updateProgress();
             if (this.loadedCount >= this.totalAssets) resolve();
           };
           img.onload = done;
@@ -208,6 +237,7 @@ const Loader = {
           audio.loop = (key === 'AUDIO_BGM');
           this.audios[key] = audio;
           this.loadedCount++;
+          updateProgress();
           if (this.loadedCount >= this.totalAssets) resolve();
         }
       }
@@ -1075,6 +1105,9 @@ function triggerGameOver(obsType) {
 }
 
 Loader.load().then(() => {
+  const ls = document.getElementById('loading-screen');
+  if (ls) ls.classList.add('hide');
+
   player = new Player();
   ground = new Ground();
   obstacles = [];
