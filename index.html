@@ -1,0 +1,1087 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>大魔女大人别丢下我</title>
+<style>
+  body { margin:0; padding:0; background:#f7f7f7; display:flex; flex-direction:column;
+         align-items:center; justify-content:center; height:100vh; overflow:hidden;
+         font-family:'Courier New', Courier, monospace; }
+  canvas { border:1px solid #ccc; background:#fff; image-rendering:pixelated;
+           width:90vw; max-width:1600px; height:auto; }
+  #ui-layer { position:absolute; top:20px; width:90vw; max-width:1600px; display:flex;
+              justify-content:space-between; pointer-events:none; font-size:20px; font-weight:bold; }
+  #game-over-screen {
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    display:none; flex-direction:column; align-items:center; justify-content:center;
+    min-width:460px; background:rgba(255,255,255,.92); padding:28px 36px 14px;
+    border:2px solid #333; text-align:center; font-family:'Courier New', Courier, monospace;
+  }
+  #death-reason { flex:1; display:flex; flex-direction:column; justify-content:center;
+                  align-items:center; margin:8px 0 18px; line-height:1.6; }
+  #death-reason .cn { font-size:22px; }
+  #death-reason .en { font-size:15px; }
+
+  #restart-row {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:18px;
+    width:100%;
+    margin-top:4px;
+  }
+  .hint-box {
+    font-size:13px;
+    opacity:.75;
+    padding:3px 10px;
+    border:1px solid rgba(51,51,51,.35);
+    border-radius:4px;
+    background:rgba(255,255,255,.5);
+    white-space:nowrap;
+  }
+  #restart-hint { font-size:14px; opacity:.85; }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<div id="ui-layer">
+  <div id="score-display">00000</div>
+  <div id="hi-score-display">HI 00000</div>
+</div>
+<div id="game-over-screen">
+  <div id="death-reason"></div>
+  <div id="restart-row">
+    <div class="hint-box" id="hint-left">按 S 键返回开始界面</div>
+    <div class="hint-box" id="restart-hint">按空格键重新开始</div>
+    <div class="hint-box" id="hint-right">按 ESC 退出游戏页面</div>
+  </div>
+</div>
+
+<script>
+const CFG = {
+  WIDTH: 1600,
+  HEIGHT: 800,
+  SCALE: 1,
+
+  GROUND_Y_RATIO: 4 / 5,
+
+  PLAYER_DRAW_SCALE: 1.65,
+  PLAYER_JUMP_H: 213,
+  PLAYER_RUN_H: 213,
+  PLAYER_DUCK_H: 116,
+
+  OBSTACLE_1_H: 375.7,
+  OBSTACLE_2_H: 355.3,
+  OBSTACLE_3_H: 328,
+
+  GROUND_OBS_SHOW: 0.35,
+  AIR_OBS_SHOW: 0.40,
+
+  SIDE_H: 202.5,
+  SIDE_DRAW_SCALE: 1.65,
+  SIDE_X_OFFSET: 40,
+  SIDE_FLOAT_MIN: 0.5,
+  SIDE_FLOAT_MAX: 2.5,
+
+  GROUND_H: 30,
+  PLATFORM_H: 10.75,
+
+  PLAYER_X: 100,
+  PLAYER_JUMP_FORCE: -26,
+  PLAYER_GRAVITY: 0.65,
+  PLAYER_FRAME_SPEED: 60,
+  SLIDE_MAX_FRAMES: 60,
+  DUCK_MAX_FRAMES: 180,
+
+  HITBOX_SHRINK: 0.3,
+  HITBOX_SCALE: 1.15,
+
+  START_SPEED: 3.4,
+  MIN_SPEED: 5.0,
+  MAX_SPEED: 9.5,
+  ACCEL: 0.012,
+  SPEED_DRIFT: 0.7,
+  SPEED_CHANGE_MIN: 70,
+  SPEED_CHANGE_MAX: 180,
+  DECEL: 1.2,
+
+  RUNWAY_TOP: 300,
+  RUNWAY_THICKNESS: 10.75,
+  RUNWAY_SEG_MIN: 400,
+  RUNWAY_SEG_MAX: 10086,
+  RUNWAY_GAP: 450,
+  RUNWAY_SPAWN_TRIGGER: 200,
+  RUNWAY_LAND_TOLERANCE: 15,
+
+  AIR_OBS_WIDTH: 30,
+  AIR_OBS_GAP_ABOVE_RUNWAY: 160,
+  AIR_OBS_HIT_DROP: 20,
+  AIR_OBS_SPAWN_CHANCE: 0.85,
+  AIR_OBS_MIN_DISTANCE: 350,
+  AIR_OBS_MAX_DISTANCE: 1200,
+
+  GROUND_OBS_GAP_MIN: 180,
+  GROUND_OBS_GAP_MAX: 660,
+  GROUND_OBS_TYPES: 2,
+  GROUND_OBS_RUNWAY_END_MARGIN: 500,
+
+  SAFE_DISTANCE: 80,
+  VOICE_COOLDOWN_FRAMES: 1500,
+};
+
+// 这里按压缩后的 .webp 写；如果你某张图实际是 .jpg/.png，只改对应那一行
+const ASSETS = {
+  IMG_PLAYER_RUN: 'player_run.webp',
+  IMG_PLAYER_JUMP: 'player_jump.webp',
+  IMG_PLAYER_DUCK: 'player_duck.webp',
+  IMG_OBSTACLE_1: 'obstacle_1.webp',
+  IMG_OBSTACLE_2: 'obstacle_2.webp',
+  IMG_OBSTACLE_3: 'obstacle_3.webp',
+  IMG_GROUND: 'ground.webp',
+  IMG_BACKGROUND: 'background.webp',
+  IMG_SIDE_CHARACTER: 'side_character.webp',
+  IMG_PLATFORM: 'platform.webp',
+
+  AUDIO_BGM: 'bgm.mp3',
+  AUDIO_HIT_1: 'hit_1.mp3',
+  AUDIO_HIT_2: 'hit_2.mp3',
+  AUDIO_HIT_3: 'hit_3.mp3',
+  AUDIO_VOICE: ['voice_1.mp3', 'voice_2.mp3', 'voice_3.mp3']
+};
+
+const DEATH_TEXT = {
+  1: { cn: '你被玛格击杀', en: 'MargO rAwTell muRshi-des Su・ReaDy' },
+  2: { cn: '你被希罗击杀', en: 'HirO rAwTell muRshi-des Su・ReaDy' },
+  3: { cn: '你被艾玛击杀', en: 'EmA rAwTell muRshi-des Su・ReaDy' }
+};
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+canvas.width = CFG.WIDTH * CFG.SCALE;
+canvas.height = CFG.HEIGHT * CFG.SCALE;
+ctx.imageSmoothingEnabled = false;
+
+const GameState = {
+  isPlaying: false,
+  isGameOver: false,
+  score: 0,
+  hiScore: parseInt(localStorage.getItem('hiScore') || '0', 10),
+  currentSpeed: CFG.START_SPEED,
+  frameCount: 0,
+  deathReason: '',
+  nextSpeedChangeFrame: 0,
+  groundSafeDist: 0,
+};
+document.getElementById('hi-score-display').innerText = `HI ${GameState.hiScore}`;
+
+const Loader = {
+  images: {},
+  audios: {},
+  loadedCount: 0,
+  totalAssets: 0,
+  voicePlaying: false,
+  currentVoice: null,
+  voiceCooldownUntil: 0,
+
+  load: function () {
+    const validKeys = Object.keys(ASSETS).filter(k =>
+      k.startsWith('IMG_') || (k.startsWith('AUDIO_') && k !== 'AUDIO_VOICE')
+    );
+    this.totalAssets = validKeys.length;
+
+    return new Promise((resolve) => {
+      if (this.totalAssets === 0) { resolve(); return; }
+
+      for (const key in ASSETS) {
+        if (key.startsWith('IMG_')) {
+          const img = new Image();
+          const done = () => {
+            this.loadedCount++;
+            if (this.loadedCount >= this.totalAssets) resolve();
+          };
+          img.onload = done;
+          img.onerror = done;
+          img.src = ASSETS[key];
+          this.images[key] = img;
+        } else if (key.startsWith('AUDIO_') && key !== 'AUDIO_VOICE') {
+          const audio = new Audio(ASSETS[key]);
+          audio.loop = (key === 'AUDIO_BGM');
+          this.audios[key] = audio;
+          this.loadedCount++;
+          if (this.loadedCount >= this.totalAssets) resolve();
+        }
+      }
+
+      if (ASSETS.AUDIO_VOICE) {
+        this.audios.VOICES = ASSETS.AUDIO_VOICE.map(src => {
+          const a = new Audio(src);
+          a.loop = false;
+          a.addEventListener('ended', () => {
+            if (this.currentVoice === a) {
+              this.voicePlaying = false;
+              this.currentVoice = null;
+              this.voiceCooldownUntil = frameCount + CFG.VOICE_COOLDOWN_FRAMES;
+            }
+          });
+          return a;
+        });
+      }
+    });
+  },
+
+  playSound: function (key) {
+    const a = this.audios[key];
+    if (a) { try { a.currentTime = 0; a.play(); } catch (e) {} }
+  },
+
+  stopSound: function (key) {
+    const a = this.audios[key];
+    if (a) { try { a.pause(); a.currentTime = 0; } catch (e) {} }
+  },
+
+  stopVoice: function () {
+    if (this.currentVoice) {
+      try { this.currentVoice.pause(); this.currentVoice.currentTime = 0; } catch (e) {}
+    }
+    this.voicePlaying = false;
+    this.currentVoice = null;
+    this.voiceCooldownUntil = frameCount + CFG.VOICE_COOLDOWN_FRAMES;
+  },
+
+  stopAllHits: function () {
+    ['AUDIO_HIT_1', 'AUDIO_HIT_2', 'AUDIO_HIT_3'].forEach(k => {
+      const a = this.audios[k];
+      if (a) { try { a.pause(); a.currentTime = 0; } catch (e) {} }
+    });
+  },
+
+  playRandomVoice: function () {
+    if (this.voicePlaying) return;
+    if (frameCount < this.voiceCooldownUntil) return;
+    if (!this.audios.VOICES || this.audios.VOICES.length === 0) return;
+    const v = this.audios.VOICES[Math.floor(Math.random() * this.audios.VOICES.length)];
+    try {
+      v.currentTime = 0;
+      v.play();
+      this.voicePlaying = true;
+      this.currentVoice = v;
+    } catch (e) {}
+  }
+};
+
+function getGroundY() { return CFG.HEIGHT - CFG.GROUND_H; }
+function imgReady(img) { return !!(img && img.naturalWidth > 0); }
+
+function getGroundThickness() { return CFG.GROUND_H; }
+function getGroundWidth() {
+  const img = Loader.images.IMG_GROUND;
+  if (imgReady(img)) return (img.width / img.height) * CFG.GROUND_H;
+  return 143.7;
+}
+function getPlatformThickness() { return CFG.PLATFORM_H; }
+function getPlatformTileWidth() {
+  const img = Loader.images.IMG_PLATFORM;
+  if (imgReady(img)) return (img.width / img.height) * CFG.PLATFORM_H;
+  return 151;
+}
+
+function shrunkBox(e, shrink, extraScale) {
+  const s = shrink;
+  const w = e.width * (1 - s * 2) * extraScale;
+  const h = e.height * (1 - s * 2) * extraScale;
+  const cx = e.x + e.width / 2;
+  const cy = e.y + e.height / 2;
+  return { x: cx - w / 2, y: cy - h / 2, width: w, height: h };
+}
+
+function checkCollision(player, obs) {
+  const A = shrunkBox(player, CFG.HITBOX_SHRINK, CFG.HITBOX_SCALE);
+  let B;
+  if (obs.type === 1 || obs.type === 2) {
+    B = obs.hitbox;
+  } else {
+    B = { x: obs.x, y: 0, width: obs.width, height: obs.colliderBottom + CFG.AIR_OBS_HIT_DROP};
+  }
+  return (
+    A.x < B.x + B.width && A.x + A.width > B.x &&
+    A.y < B.y + B.height && A.y + A.height > B.y
+  );
+}
+
+function inRunwayEndZone(x, w) {
+  const m = CFG.GROUND_OBS_RUNWAY_END_MARGIN;
+  for (const r of runways) {
+    const leftZoneL = r.x - m, leftZoneR = r.x + m;
+    const rightZoneL = r.x + r.width - m, rightZoneR = r.x + r.width + m;
+    if (x < leftZoneR && x + w > leftZoneL) return true;
+    if (x < rightZoneR && x + w > rightZoneL) return true;
+  }
+  return false;
+}
+
+class Player {
+  constructor() {
+    this.isDucking = false;
+    this.setImage('IMG_PLAYER_RUN');
+    this.x = CFG.PLAYER_X;
+    this.y = getGroundY() - this.height;
+    this.vy = 0;
+    this.isJumping = false;
+    this.currentFrame = 0;
+    this.frameTimer = 0;
+    this.frameSpeed = CFG.PLAYER_FRAME_SPEED;
+    this.support = 'ground';
+
+    this.slideBottomY = null;
+    this.slideRunway = null;
+    this.slideTimer = 0;
+    this.duckTimer = 0;
+    this.duckLocked = false;
+  }
+
+  setImage(key) {
+    this.imgKey = key;
+
+    if (key === 'IMG_PLAYER_JUMP') {
+      const img = Loader.images[key];
+      this.height = CFG.PLAYER_JUMP_H;
+      this.width = this.width || CFG.PLAYER_RUN_H * 0.4;
+
+      if (imgReady(img)) {
+        const scale = CFG.PLAYER_JUMP_H / img.width;
+        this.drawW = CFG.PLAYER_JUMP_H * CFG.PLAYER_DRAW_SCALE;
+        this.drawH = img.height * scale * CFG.PLAYER_DRAW_SCALE;
+      } else {
+        this.drawW = CFG.PLAYER_JUMP_H * CFG.PLAYER_DRAW_SCALE;
+        this.drawH = CFG.PLAYER_JUMP_H * 0.4 * CFG.PLAYER_DRAW_SCALE;
+      }
+      return;
+    }
+
+    let targetH;
+    if (key === 'IMG_PLAYER_DUCK') targetH = CFG.PLAYER_DUCK_H;
+    else targetH = CFG.PLAYER_RUN_H;
+
+    const img = Loader.images[key];
+    if (imgReady(img)) {
+      const scale = targetH / img.height;
+      this.height = targetH;
+      const frameCount = (key === 'IMG_PLAYER_RUN') ? 2 : 1;
+      this.width = (img.width / frameCount) * scale;
+    } else {
+      this.height = targetH;
+      this.width = targetH * (key === 'IMG_PLAYER_DUCK' ? 1.77 : 0.4);
+    }
+    this.drawW = this.width * CFG.PLAYER_DRAW_SCALE;
+    this.drawH = this.height * CFG.PLAYER_DRAW_SCALE;
+  }
+
+  jump() {
+    if (!this.isJumping && this.support !== null) {
+      this.vy = CFG.PLAYER_JUMP_FORCE;
+      this.isJumping = true;
+      this.support = null;
+      this.slideBottomY = null;
+      this.slideRunway = null;
+      this.slideTimer = 0;
+      this.setImage('IMG_PLAYER_JUMP');
+    }
+  }
+
+  duck(on) {
+    if (!on) {
+      this.duckLocked = false;
+      this.duckTimer = 0;
+    }
+    if (on && this.duckLocked) return;
+
+    if (this.support !== null || !this.isJumping) {
+      if (this.isDucking === on) return;
+      this.isDucking = on;
+      if (on) this.duckTimer = 0;
+      const footY = this.y + this.height;
+      this.setImage(on ? 'IMG_PLAYER_DUCK' : 'IMG_PLAYER_RUN');
+      this.y = footY - this.height;
+      if (this.support === 'ground') {
+        this.y = getGroundY() - this.height;
+      } else if (this.support && this.support.top !== undefined) {
+        this.y = this.support.top - this.height;
+      }
+    }
+  }
+
+  checkRunwaySupport(runway) {
+    const tol = CFG.RUNWAY_LAND_TOLERANCE;
+    const left = runway.x - tol;
+    const right = runway.x + runway.width + tol;
+    const feet = this.y + this.height;
+
+    if (this.vy >= 0 &&
+        this.x + this.width > left && this.x < right &&
+        feet >= runway.top - 2 && feet <= runway.top + 12) {
+      this.y = runway.top - this.height;
+      this.vy = 0;
+      this.isJumping = false;
+      this.support = runway;
+      this.setImage(this.isDucking ? 'IMG_PLAYER_DUCK' : 'IMG_PLAYER_RUN');
+      return true;
+    }
+    return false;
+  }
+
+  checkRunwayHeadBump(runway) {
+    if (this.vy >= 0) return false;
+    const head = this.y;
+    const bottom = runway.top + CFG.RUNWAY_THICKNESS;
+    const horizontalOverlap = this.x + this.width > runway.x && this.x < runway.x + runway.width;
+    if (horizontalOverlap && head <= bottom && head + this.height > bottom) {
+      this.y = bottom;
+      this.vy = 0;
+      this.slideBottomY = bottom;
+      this.slideRunway = runway;
+      this.slideTimer = 0;
+      return true;
+    }
+    return false;
+  }
+
+  update(runways) {
+    if (this.slideBottomY !== null) {
+      this.y = this.slideBottomY;
+      this.vy = 0;
+      this.slideTimer++;
+
+      const r = this.slideRunway;
+      const out = !r || (this.x + this.width < r.x || this.x > r.x + r.width);
+      const timeout = this.slideTimer >= CFG.SLIDE_MAX_FRAMES;
+
+      if (out || timeout) {
+        this.slideBottomY = null;
+        this.slideRunway = null;
+        this.slideTimer = 0;
+        this.isJumping = true;
+      } else {
+        if (this.support !== 'ground') this.support = null;
+        this.frameTimer++;
+        if (this.frameTimer >= this.frameSpeed) {
+          this.currentFrame = 1 - this.currentFrame;
+          this.frameTimer = 0;
+        }
+        return;
+      }
+    }
+
+    if (this.support !== 'ground') this.support = null;
+
+    if (this.isDucking) {
+      this.duckTimer++;
+      if (this.duckTimer >= CFG.DUCK_MAX_FRAMES) {
+        const footY = this.y + this.height;
+        this.isDucking = false;
+        this.setImage('IMG_PLAYER_RUN');
+        this.y = footY - this.height;
+        if (this.support === 'ground') {
+          this.y = getGroundY() - this.height;
+        } else if (this.support && this.support.top !== undefined) {
+          this.y = this.support.top - this.height;
+        }
+        this.duckLocked = true;
+        this.duckTimer = 0;
+      }
+    }
+
+    this.vy += CFG.PLAYER_GRAVITY;
+    this.y += this.vy;
+
+    if (this.vy < 0) {
+      for (const r of runways) {
+        if (this.checkRunwayHeadBump(r)) break;
+      }
+    }
+
+    if (this.vy >= 0) {
+      for (const r of runways) {
+        if (this.checkRunwaySupport(r)) break;
+      }
+    }
+
+    if (this.y + this.height >= getGroundY()) {
+      this.y = getGroundY() - this.height;
+      this.vy = 0;
+      this.isJumping = false;
+      if (this.support !== 'ground') {
+        GameState.groundSafeDist = CFG.SAFE_DISTANCE;
+      }
+      this.support = 'ground';
+    }
+
+    if (!this.isJumping && this.imgKey === 'IMG_PLAYER_JUMP') {
+      this.setImage(this.isDucking ? 'IMG_PLAYER_DUCK' : 'IMG_PLAYER_RUN');
+    }
+
+    if (this.support !== null && !this.isDucking) {
+      this.frameTimer++;
+      if (this.frameTimer >= this.frameSpeed) {
+        this.currentFrame = 1 - this.currentFrame;
+        this.frameTimer = 0;
+      }
+    }
+  }
+
+  draw(ctx) {
+    const img = Loader.images[this.imgKey];
+
+    if (this.imgKey === 'IMG_PLAYER_JUMP') {
+      const dw = this.drawW || this.width;
+      const dh = this.drawH || this.height;
+      const drawY = Math.max(0, this.y + this.height - dh);
+      if (imgReady(img)) {
+        ctx.drawImage(img, this.x, drawY, dw, dh);
+      } else {
+        ctx.fillStyle = '#2a6fdb';
+        ctx.fillRect(this.x, drawY, dw, dh);
+      }
+      return;
+    }
+
+    const dw = this.drawW || this.width;
+    const dh = this.drawH || this.height;
+    const drawY = Math.max(0, this.y + this.height - dh);
+    if (imgReady(img)) {
+      if (this.imgKey === 'IMG_PLAYER_RUN') {
+        const sWidth = img.width / 2;
+        const sx = this.currentFrame * sWidth;
+        ctx.drawImage(img, sx, 0, sWidth, img.height, this.x, drawY, dw, dh);
+      } else {
+        ctx.drawImage(img, this.x, drawY, dw, dh);
+      }
+    } else {
+      ctx.fillStyle = '#2a6fdb';
+      ctx.fillRect(this.x, drawY, dw, dh);
+    }
+  }
+}
+
+class Obstacle {
+  constructor(type) {
+    this.type = type;
+    const key = type === 1 ? 'IMG_OBSTACLE_1' : 'IMG_OBSTACLE_2';
+    this.img = Loader.images[key];
+    this.imgReady = imgReady(this.img);
+
+    const targetH = type === 1 ? CFG.OBSTACLE_1_H : CFG.OBSTACLE_2_H;
+    if (this.imgReady) {
+      const scale = targetH / this.img.height;
+      this.height = targetH;
+      this.width = this.img.width * scale;
+    } else {
+      this.height = targetH;
+      this.width = targetH * (type === 1 ? 0.45 : 0.43);
+    }
+
+    this.visibleH = this.height * CFG.GROUND_OBS_SHOW;
+    this.x = CFG.WIDTH;
+    this.y = getGroundY() - this.visibleH;
+    this.passed = false;
+
+    this.hitbox = { x: this.x, y: this.y, width: this.width, height: this.visibleH };
+  }
+  update(speed) {
+    this.x -= speed;
+    this.hitbox.x = this.x;
+    this.hitbox.y = this.y;
+  }
+  draw(ctx) {
+    const drawY = this.y;
+    const maxH = CFG.HEIGHT - drawY;
+    const drawH = Math.min(this.height, maxH);
+    if (drawH <= 0) return;
+
+    if (this.imgReady) {
+      const srcH = this.img.height * (drawH / this.height);
+      ctx.drawImage(this.img, 0, 0, this.img.width, srcH, this.x, drawY, this.width, drawH);
+    } else {
+      ctx.fillStyle = '#d23b3b';
+      ctx.fillRect(this.x, drawY, this.width, drawH);
+    }
+  }
+}
+
+let lastAirObsX = -Infinity;
+
+class RunwaySegment {
+  constructor(x, width) {
+    this.x = x;
+    this.width = width;
+    this.top = CFG.RUNWAY_TOP;
+    this.airObstacles = [];
+    this.img = Loader.images.IMG_PLATFORM;
+    this.imgReady = imgReady(this.img);
+    this.spawnedObstacles = false;
+  }
+
+  maybeSpawnAirObstacle() {
+    if (this.spawnedObstacles) return;
+    this.spawnedObstacles = true;
+
+    const img3 = Loader.images.IMG_OBSTACLE_3;
+    let obsW;
+    if (imgReady(img3)) {
+      const scale = CFG.OBSTACLE_3_H / img3.height;
+      obsW = img3.width * scale;
+    } else {
+      obsW = CFG.AIR_OBS_WIDTH;
+    }
+
+    const safeL = this.x + CFG.SAFE_DISTANCE;
+    const safeR = this.x + this.width - CFG.SAFE_DISTANCE;
+    if (safeR - safeL < obsW) return;
+
+    const bottom = this.top - CFG.AIR_OBS_GAP_ABOVE_RUNWAY;
+
+    let cursor = safeL;
+    let localLastX = -Infinity;
+
+    while (cursor + obsW <= safeR) {
+      let minX = (localLastX === -Infinity)
+        ? cursor
+        : localLastX + CFG.AIR_OBS_MIN_DISTANCE;
+      let maxX = (localLastX === -Infinity)
+        ? Math.min(safeR - obsW, cursor + CFG.AIR_OBS_MAX_DISTANCE)
+        : Math.min(safeR - obsW, localLastX + CFG.AIR_OBS_MAX_DISTANCE);
+
+      if (minX + obsW > safeR) break;
+
+      if (maxX < minX) maxX = minX;
+      let obsX = minX + Math.random() * (maxX - minX);
+      if (obsX + obsW > safeR) obsX = safeR - obsW;
+
+      const mustPlace = (localLastX !== -Infinity) &&
+                        (obsX - localLastX >= CFG.AIR_OBS_MAX_DISTANCE - 1);
+
+      if (mustPlace || Math.random() < CFG.AIR_OBS_SPAWN_CHANCE) {
+        this.airObstacles.push({
+          x: obsX,
+          y: 0,
+          width: obsW,
+          height: bottom,
+          colliderBottom: bottom,
+          type: 3
+        });
+        localLastX = obsX;
+        cursor = obsX + obsW + CFG.AIR_OBS_MIN_DISTANCE;
+      } else {
+        cursor += CFG.AIR_OBS_MIN_DISTANCE;
+      }
+    }
+  }
+
+  update(speed) {
+    this.x -= speed;
+    for (const o of this.airObstacles) o.x -= speed;
+  }
+
+  draw(ctx) {
+    const platImg = Loader.images.IMG_PLATFORM;
+    const thick = getPlatformThickness();
+    if (imgReady(platImg)) {
+      const tileW = getPlatformTileWidth();
+      const tiles = Math.ceil(this.width / tileW);
+      for (let i = 0; i < tiles; i++) {
+        const drawX = this.x + i * tileW;
+        const remainW = (this.x + this.width) - drawX;
+        const drawW = Math.min(tileW, remainW);
+        if (drawW <= 0) break;
+        const srcW = (drawW / tileW) * platImg.width;
+        ctx.drawImage(platImg, 0, 0, srcW, platImg.height, drawX, this.top, drawW, thick);
+      }
+    } else {
+      ctx.fillStyle = '#6b4f2a';
+      ctx.fillRect(this.x, this.top, this.width, thick);
+    }
+
+    for (const o of this.airObstacles) {
+      const img3 = Loader.images.IMG_OBSTACLE_3;
+      if (imgReady(img3)) {
+        const visH = CFG.OBSTACLE_3_H * CFG.AIR_OBS_SHOW;
+        const srcH = img3.height * CFG.AIR_OBS_SHOW;
+        const srcY = img3.height - srcH;
+        ctx.drawImage(img3, 0, srcY, img3.width, srcH, o.x, 0, o.width, visH);
+      } else {
+        ctx.fillStyle = '#7b3ff2';
+        ctx.fillRect(o.x, 0, o.width, CFG.OBSTACLE_3_H * CFG.AIR_OBS_SHOW);
+      }
+    }
+  }
+}
+
+class Ground {
+  constructor() {
+    this.img = Loader.images.IMG_GROUND;
+    this.imgReady = imgReady(this.img);
+    this.thickness = getGroundThickness();
+    this.tileW = getGroundWidth();
+    this.y = getGroundY();
+    this.count = Math.ceil(CFG.WIDTH / this.tileW) + 1;
+    this.tiles = [];
+    for (let i = 0; i < this.count; i++) this.tiles.push(i * this.tileW);
+  }
+  update(speed) {
+    for (let i = 0; i < this.tiles.length; i++) {
+      this.tiles[i] -= speed;
+      if (this.tiles[i] <= -this.tileW) {
+        let maxX = -Infinity;
+        for (const t of this.tiles) if (t > maxX) maxX = t;
+        this.tiles[i] = maxX + this.tileW;
+      }
+    }
+  }
+  draw(ctx) {
+    if (this.imgReady) {
+      for (const t of this.tiles) ctx.drawImage(this.img, t, this.y, this.tileW, this.thickness);
+    } else {
+      ctx.fillStyle = '#c9a96e';
+      ctx.fillRect(0, this.y, CFG.WIDTH, this.thickness);
+    }
+  }
+}
+
+const SideChar = {
+  x: 0, y: 200, vy: 0, w: 0, h: 0, inited: false,
+
+  randSpeed() {
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    const spd = CFG.SIDE_FLOAT_MIN + Math.random() * (CFG.SIDE_FLOAT_MAX - CFG.SIDE_FLOAT_MIN);
+    return dir * spd;
+  },
+
+  init() {
+    const side = Loader.images.IMG_SIDE_CHARACTER;
+    this.h = CFG.SIDE_H * CFG.SIDE_DRAW_SCALE;
+    this.w = imgReady(side)
+      ? this.h * (side.width / side.height)
+      : this.h * 0.62;
+    this.x = CFG.WIDTH - this.w - CFG.SIDE_X_OFFSET;
+    this.y = Math.random() * (CFG.HEIGHT - this.h);
+    this.vy = this.randSpeed();
+    this.inited = true;
+  },
+
+  update() {
+    if (!this.inited) this.init();
+    this.y += this.vy;
+    if (this.y <= 0) {
+      this.y = 0;
+      this.vy = Math.abs(this.randSpeed());
+    }
+    if (this.y + this.h >= CFG.HEIGHT) {
+      this.y = CFG.HEIGHT - this.h;
+      this.vy = -Math.abs(this.randSpeed());
+    }
+  },
+
+  draw(ctx) {
+    const side = Loader.images.IMG_SIDE_CHARACTER;
+    if (imgReady(side)) ctx.drawImage(side, this.x, this.y, this.w, this.h);
+  }
+};
+
+let player, ground, obstacles, runways, frameCount;
+let nextGroundObsFrame = 0;
+
+function resetGame() {
+  Loader.stopAllHits();
+  GameState.isGameOver = false;
+  GameState.isPlaying = true;
+  GameState.score = 0;
+  GameState.currentSpeed = CFG.START_SPEED;
+  GameState.frameCount = 0;
+  GameState.nextSpeedChangeFrame = 0;
+  GameState.groundSafeDist = 0;
+  obstacles = [];
+  runways = [];
+  frameCount = 0;
+  nextGroundObsFrame = 0;
+  lastAirObsX = -Infinity;
+  player = new Player();
+  SideChar.inited = false;
+  Loader.voiceCooldownUntil = 0;
+  document.getElementById('game-over-screen').style.display = 'none';
+  const seg = new RunwaySegment(CFG.WIDTH + 50, 400);
+  seg.maybeSpawnAirObstacle();
+  runways.push(seg);
+  Loader.playSound('AUDIO_BGM');
+  Loader.playRandomVoice();
+}
+
+function backToStart() {
+  Loader.stopAllHits();
+  GameState.isGameOver = false;
+  GameState.isPlaying = false;
+  GameState.score = 0;
+  GameState.currentSpeed = CFG.START_SPEED;
+  GameState.frameCount = 0;
+  GameState.nextSpeedChangeFrame = 0;
+  GameState.groundSafeDist = 0;
+  obstacles = [];
+  runways = [];
+  frameCount = 0;
+  nextGroundObsFrame = 0;
+  lastAirObsX = -Infinity;
+  player = new Player();
+  SideChar.inited = false;
+  Loader.voiceCooldownUntil = 0;
+  document.getElementById('game-over-screen').style.display = 'none';
+  Loader.stopSound('AUDIO_BGM');
+  Loader.stopVoice();
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') {
+    if (GameState.isGameOver) {
+      resetGame();
+    } else if (!GameState.isPlaying) {
+      GameState.isPlaying = true;
+      Loader.playSound('AUDIO_BGM');
+      Loader.playRandomVoice();
+    } else {
+      player.jump();
+    }
+    e.preventDefault();
+  }
+  if (e.code === 'ArrowDown') {
+    if (player) player.duck(true);
+    e.preventDefault();
+  }
+  if (e.code === 'KeyS' && GameState.isGameOver) {
+    backToStart();
+    e.preventDefault();
+  }
+  if (e.code === 'Escape' && GameState.isGameOver) {
+    Loader.stopAllHits();
+    window.location.href = 'about:blank';
+  }
+});
+document.addEventListener('keyup', (e) => {
+  if (e.code === 'ArrowDown') {
+    if (player) player.duck(false);
+  }
+});
+
+function drawStartBoard(ctx) {
+  const gy = getGroundY();
+
+  ground.draw(ctx);
+
+  const pRun = Loader.images.IMG_PLAYER_RUN;
+  if (imgReady(pRun)) {
+    const frameCount = 2;
+    const sW = pRun.width / frameCount;
+    const h = CFG.PLAYER_RUN_H * CFG.PLAYER_DRAW_SCALE;
+    const w = (sW / pRun.height) * h;
+    const x = 120;
+    const y = gy - h;
+    ctx.drawImage(pRun, 0, 0, sW, pRun.height, x, y, w, h);
+  }
+
+  const side = Loader.images.IMG_SIDE_CHARACTER;
+  if (imgReady(side)) {
+    const h = CFG.SIDE_H * CFG.SIDE_DRAW_SCALE;
+    const w = h * (side.width / side.height);
+    const x = CFG.WIDTH - w - CFG.SIDE_X_OFFSET;
+    const y = gy - h;
+    ctx.drawImage(side, x, y, w, h);
+  }
+
+  const obsList = [
+    { key: 'IMG_OBSTACLE_1', h: CFG.OBSTACLE_1_H, x: CFG.WIDTH * 0.42 },
+    { key: 'IMG_OBSTACLE_2', h: CFG.OBSTACLE_2_H, x: CFG.WIDTH * 0.52 }
+  ];
+  for (const o of obsList) {
+    const img = Loader.images[o.key];
+    if (!imgReady(img)) continue;
+    const scale = o.h / img.height;
+    const w = img.width * scale;
+    const visibleH = o.h * CFG.GROUND_OBS_SHOW;
+    const y = gy - visibleH;
+    const drawH = Math.min(o.h, CFG.HEIGHT - y);
+    const srcH = img.height * (drawH / o.h);
+    ctx.drawImage(img, 0, 0, img.width, srcH, o.x, y, w, drawH);
+  }
+
+  const img3 = Loader.images.IMG_OBSTACLE_3;
+  if (imgReady(img3)) {
+    const scale = CFG.OBSTACLE_3_H / img3.height;
+    const w = img3.width * scale;
+    const visH = CFG.OBSTACLE_3_H * CFG.AIR_OBS_SHOW;
+    const srcH = img3.height * CFG.AIR_OBS_SHOW;
+    const srcY = img3.height - srcH;
+    const x = CFG.WIDTH * 0.72;
+    ctx.drawImage(img3, 0, srcY, img3.width, srcH, x, 0, w, visH);
+  }
+}
+
+function gameLoop() {
+  ctx.clearRect(0, 0, CFG.WIDTH, CFG.HEIGHT);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, CFG.WIDTH, CFG.HEIGHT);
+
+  const bg = Loader.images.IMG_BACKGROUND;
+  if (imgReady(bg)) {
+    const scale = Math.max(CFG.WIDTH / bg.width, CFG.HEIGHT / bg.height);
+    const dw = bg.width * scale;
+    const dh = bg.height * scale;
+    const dx = (CFG.WIDTH - dw) / 2;
+    const dy = (CFG.HEIGHT - dh) / 2;
+    ctx.drawImage(bg, dx, dy, dw, dh);
+  }
+
+  if (!GameState.isPlaying && !GameState.isGameOver) {
+    drawStartBoard(ctx);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const cx = CFG.WIDTH / 2;
+    const cy = CFG.HEIGHT * 0.2;
+
+    ctx.fillStyle = '#ffd6e7';
+    ctx.font = '34px monospace';
+    ctx.fillText('按空格键奔向大魔女', cx, cy - 40);
+
+    ctx.font = '20px monospace';
+    ctx.fillText('shiraPure kaEmuputadaSuquakaKeGi', cx, cy + 6);
+    ctx.fillText('agaRu Divil JIO GoKuu', cx, cy + 34);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    requestAnimationFrame(gameLoop);
+    return;
+  }
+
+  if (!GameState.isGameOver) {
+    frameCount++;
+    GameState.frameCount = frameCount;
+
+    updateSpeed();
+
+    if (GameState.groundSafeDist > 0) {
+      GameState.groundSafeDist = Math.max(0, GameState.groundSafeDist - GameState.currentSpeed);
+    }
+
+    for (let i = runways.length - 1; i >= 0; i--) {
+      runways[i].update(GameState.currentSpeed);
+      if (runways[i].x + runways[i].width < -50) runways.splice(i, 1);
+    }
+
+    if (runways.length === 0) {
+      const w = CFG.RUNWAY_SEG_MIN + Math.random() * (CFG.RUNWAY_SEG_MAX - CFG.RUNWAY_SEG_MIN);
+      const seg = new RunwaySegment(CFG.WIDTH + 50, w);
+      seg.maybeSpawnAirObstacle();
+      runways.push(seg);
+    } else {
+      const last = runways[runways.length - 1];
+      const rightEdge = last.x + last.width;
+      if (rightEdge < CFG.WIDTH + CFG.RUNWAY_SPAWN_TRIGGER) {
+        const w = CFG.RUNWAY_SEG_MIN + Math.random() * (CFG.RUNWAY_SEG_MAX - CFG.RUNWAY_SEG_MIN);
+        const seg = new RunwaySegment(rightEdge + CFG.RUNWAY_GAP, w);
+        seg.maybeSpawnAirObstacle();
+        runways.push(seg);
+      }
+    }
+
+    player.update(runways);
+    SideChar.update();
+
+    if (frameCount >= nextGroundObsFrame && GameState.groundSafeDist <= 0) {
+      const type = Math.floor(Math.random() * CFG.GROUND_OBS_TYPES) + 1;
+      const testObs = new Obstacle(type);
+      if (!inRunwayEndZone(testObs.x, testObs.width)) {
+        obstacles.push(testObs);
+        nextGroundObsFrame = frameCount +
+          CFG.GROUND_OBS_GAP_MIN + Math.random() * (CFG.GROUND_OBS_GAP_MAX - CFG.GROUND_OBS_GAP_MIN);
+      }
+    }
+
+    ground.update(GameState.currentSpeed);
+
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const obs = obstacles[i];
+      obs.update(GameState.currentSpeed);
+      if (checkCollision(player, obs)) triggerGameOver(obs.type);
+      if (obs.x + obs.width < 0) {
+        obstacles.splice(i, 1);
+        if (!obs.passed) {
+          GameState.score += 10;
+          obs.passed = true;
+          Loader.playRandomVoice();
+        }
+      }
+    }
+
+    for (const r of runways) {
+      for (const o of r.airObstacles) {
+        if (checkCollision(player, o)) triggerGameOver(3);
+      }
+    }
+
+    GameState.score++;
+    document.getElementById('score-display').innerText =
+      String(Math.floor(GameState.score / 10)).padStart(5, '0');
+  }
+
+  for (const r of runways) r.draw(ctx);
+  ground.draw(ctx);
+  for (const obs of obstacles) obs.draw(ctx);
+  player.draw(ctx);
+  SideChar.draw(ctx);
+
+  requestAnimationFrame(gameLoop);
+}
+
+function updateSpeed() {
+  if (GameState.currentSpeed < CFG.MIN_SPEED) {
+    GameState.currentSpeed = Math.min(CFG.MIN_SPEED, GameState.currentSpeed + CFG.ACCEL);
+    return;
+  }
+  if (GameState.frameCount >= GameState.nextSpeedChangeFrame) {
+    const drift = (Math.random() < 0.5 ? -1 : 1) * CFG.SPEED_DRIFT;
+    GameState.currentSpeed = Math.max(
+      CFG.MIN_SPEED,
+      Math.min(CFG.MAX_SPEED, GameState.currentSpeed + drift)
+    );
+    GameState.nextSpeedChangeFrame = GameState.frameCount +
+      CFG.SPEED_CHANGE_MIN + Math.random() * (CFG.SPEED_CHANGE_MAX - CFG.SPEED_CHANGE_MIN);
+  }
+}
+
+function triggerGameOver(obsType) {
+  if (GameState.isGameOver) return;
+  GameState.isGameOver = true;
+
+  const t = DEATH_TEXT[obsType] || { cn: '', en: '' };
+  const box = document.getElementById('death-reason');
+  box.innerHTML = `<div class="cn">${t.cn}</div><div class="en">${t.en}</div>`;
+
+  Loader.stopSound('AUDIO_BGM');
+  Loader.stopVoice();
+  Loader.playSound('AUDIO_HIT_' + obsType);
+
+  document.getElementById('game-over-screen').style.display = 'flex';
+  if (GameState.score > GameState.hiScore) {
+    GameState.hiScore = GameState.score;
+    localStorage.setItem('hiScore', String(GameState.hiScore));
+    document.getElementById('hi-score-display').innerText = `HI ${GameState.hiScore}`;
+  }
+}
+
+Loader.load().then(() => {
+  player = new Player();
+  ground = new Ground();
+  obstacles = [];
+  runways = [];
+  frameCount = 0;
+  gameLoop();
+});
+</script>
+</body>
+</html>
